@@ -49,7 +49,7 @@ if ($method === 'POST' && $path === '/api/login') {
     $hash = $account['password_hash'] ?? '$2y$12$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.';
     $valid = strlen($password) <= 72 && password_verify($password, $hash);
     if (!$account || !$valid) room_json(401, ['error' => 'E-pasts vai parole nav pareiza.']);
-    room_start_login($account);
+    room_start_login($account, ($input['remember'] ?? false) === true);
     room_json(200, ['authenticated' => true, 'csrf' => $_SESSION['csrf'], 'user' => ['email' => $account['email']]]);
 }
 if ($method === 'POST' && $path === '/api/activation') {
@@ -80,13 +80,14 @@ if ($method === 'POST' && $path === '/api/setup') {
         $statement->bindValue(':hash', $invitation['tokenHash']); $statement->execute();
         $db->exec('COMMIT');
     } catch (Throwable $error) { $db->exec('ROLLBACK'); throw $error; }
-    room_start_login($account);
+    room_start_login($account, ($input['remember'] ?? false) === true);
     room_json(201, ['authenticated' => true, 'csrf' => $_SESSION['csrf'], 'user' => ['email' => $account['email']]]);
 }
 room_require_admin();
 if ($method === 'POST' && $path === '/api/logout') {
     $_SESSION = []; session_destroy();
-    setcookie('room_owner', '', ['expires' => time()-3600, 'path' => '/api/', 'secure' => !room_local(), 'httponly' => true, 'samesite' => 'Strict']);
+    header_remove('Set-Cookie');
+    setcookie('room_owner', '', room_cookie_options(time() - 3600));
     room_json(200, ['authenticated' => false]);
 }
 if ($method === 'POST' && $path === '/api/events/cancel-all') {

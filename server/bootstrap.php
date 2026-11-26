@@ -67,13 +67,23 @@ function room_db(): SQLite3 {
     } catch (Throwable $error) { $db->exec('ROLLBACK'); throw $error; }
     return $db;
 }
+const ROOM_SESSION_TTL = 43200;
+const ROOM_REMEMBER_TTL = 2592000;
+
+function room_cookie_options(int $expires = 0): array {
+    return ['expires' => $expires, 'path' => '/api/', 'secure' => !room_local(), 'httponly' => true, 'samesite' => 'Strict'];
+}
+function room_send_session_cookie(int $expires = 0): void {
+    header_remove('Set-Cookie');
+    setcookie(session_name(), session_id(), room_cookie_options($expires));
+}
 function room_session(): void {
     if (session_status() === PHP_SESSION_ACTIVE) return;
     $dir = room_private_dir() . '/sessions';
     if (!is_dir($dir)) mkdir($dir, 0700, true);
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
-    ini_set('session.gc_maxlifetime', '43200');
+    ini_set('session.gc_maxlifetime', (string)ROOM_REMEMBER_TTL);
     session_save_path($dir);
     session_name('room_owner');
     session_set_cookie_params(['lifetime' => 0, 'path' => '/api/', 'secure' => !room_local(), 'httponly' => true, 'samesite' => 'Strict']);
@@ -92,8 +102,12 @@ function room_current_account(): ?array {
     // Preserve the first administrator's existing session during the migration.
     $account = room_account($_SESSION['admin_id'] ?? 1);
     $version = $_SESSION['admin_version'] ?? $_SESSION['owner_version'] ?? '';
-    return $account && isset($_SESSION['expires']) && hash_equals($account['version'], $version)
-        && $_SESSION['expires'] >= time() ? $account : null;
+    if (!$account || !isset($_SESSION['expires']) || !hash_equals($account['version'], $version) || $_SESSION['expires'] < time()) return null;
+    if (($_SESSION['remember'] ?? false) === true && $_SESSION['expires'] - time() < ROOM_REMEMBER_TTL - 86400) {
+        $_SESSION['expires'] = time() + ROOM_REMEMBER_TTL;
+        room_send_session_cookie($_SESSION['expires']);
+    }
+    return $account;
 }
 function room_require_admin(): void {
     if (!room_current_account()) room_json(401, ['error' => 'Lūdzu, ielogojies vēlreiz.']);
@@ -135,9 +149,17 @@ function room_rate_limit(string $purpose): void {
         $db->exec('COMMIT');
     } catch (Throwable $error) { $db->exec('ROLLBACK'); throw $error; }
 }
-function room_start_login(array $account): void {
+function room_start_login(array $account, bool $remember = false): void {
     session_regenerate_id(true);
-    $_SESSION = ['csrf' => bin2hex(random_bytes(32)), 'admin_id' => $account['id'], 'admin_version' => $account['version'], 'expires' => time() + 43200];
+    $expires = time() + ($remember ? ROOM_REMEMBER_TTL : ROOM_SESSION_TTL);
+    $_SESSION = [
+        'csrf' => bin2hex(random_bytes(32)),
+        'admin_id' => $account['id'],
+        'admin_version' => $account['version'],
+        'expires' => $expires,
+        'remember' => $remember,
+    ];
+    room_send_session_cookie($remember ? $expires : 0);
 }
 function room_pending_invitations(): array {
     $path = room_private_dir() . '/invitations.json';

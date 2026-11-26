@@ -6,6 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Pasākumi · ROOM Jūrmala</title>
   <link rel="icon" href="/favicon.ico">
+  <link rel="apple-touch-icon" href="/assets/images/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/assets/fonts/site-fonts.css">
   <link rel="stylesheet" href="/assets/css/admin.css">
   <script type="module" src="/assets/js/admin.js"></script>
@@ -19,9 +20,10 @@
   <section class="login-panel editor" id="login-panel" aria-labelledby="login-title">
     <h1 id="login-title">Tavs pasākumu kalendārs</h1>
     <p class="editor-intro" id="login-intro">Ielogojies, lai pievienotu un pārvaldītu pasākumus.</p>
-    <form id="login-form">
-      <div class="field"><label for="login-email">E-pasts</label><input id="login-email" type="email" autocomplete="username" maxlength="254" required></div>
-      <div class="field"><label for="login-password">Parole</label><input id="login-password" type="password" autocomplete="current-password" required aria-describedby="password-help"><p class="form-help" id="password-help" hidden>Izvēlies vismaz 8 rakstzīmju garu paroli.</p></div>
+    <form id="login-form" method="post" action="/admin/">
+      <div class="field"><label for="login-email">E-pasts</label><input id="login-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" required></div>
+      <div class="field"><label for="login-password">Parole</label><input id="login-password" name="password" type="password" autocomplete="current-password" required aria-describedby="password-help"><p class="form-help" id="password-help" hidden>Izvēlies vismaz 8 rakstzīmju garu paroli.</p></div>
+      <label class="repeat-option remember-option"><input id="login-remember" name="remember" type="checkbox" checked><span>Atcerēties mani šajā ierīcē</span></label>
       <p class="notice error" id="login-error" role="alert" hidden></p>
       <button class="button primary publish-button" id="login-submit" type="submit" disabled>Ielogoties</button>
       <button class="forgot-password" type="button" id="forgot-password">Aizmirsi paroli?</button>
@@ -33,7 +35,7 @@
     <h1 id="recovery-title" tabindex="-1">Aizmirsi paroli?</h1>
     <p class="editor-intro" id="recovery-intro">Ievadi savu e-pastu. Nosūtīsim saiti jaunas paroles izveidei.</p>
     <form id="forgot-form">
-      <div class="field"><label for="recovery-email">E-pasts</label><input id="recovery-email" type="email" autocomplete="username" maxlength="254" required></div>
+      <div class="field"><label for="recovery-email">E-pasts</label><input id="recovery-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" required></div>
       <button class="button primary publish-button" id="send-reset" type="submit">Nosūtīt saiti</button>
     </form>
     <form id="reset-form" hidden>

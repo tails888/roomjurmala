@@ -258,6 +258,60 @@ test('PHP owner authentication and durable calendar API', {skip:available ? fals
     assert.equal((await guest.call('/api/password/reset','POST',{token:validToken,password:newPassword})).status,400);
     assert.equal((await fetch(origin+'/server/password-reset.php')).status,404);
   });
+  await t.test('remember-me login persists for 30 days with sliding renewal and clean logout', async()=>{
+    const runSQL = sql => {
+      const result=spawnSync(php,['-r',"$db=new SQLite3(getenv('ROOM_TEST_DB')); $db->exec(getenv('ROOM_TEST_SQL'));"],{env:{...process.env,ROOM_TEST_DB:path.join(data,'calendar.sqlite'),ROOM_TEST_SQL:sql}});
+      assert.equal(result.status,0);
+    };
+    runSQL("DELETE FROM attempts WHERE bucket LIKE 'login:%'");
+    const device=client(); await device.call('/api/session');
+    const sessionLogin=await device.call('/api/login','POST',{email:'owner@example.com',password,remember:false});
+    assert.equal(sessionLogin.status,200);
+    const sessionCookies=sessionLogin.headers.getSetCookie();
+    assert.equal(sessionCookies.length,1);
+    assert.ok(sessionCookies[0].includes('HttpOnly') && sessionCookies[0].includes('SameSite=Strict'));
+    assert.ok(!/Max-Age=|expires=/i.test(sessionCookies[0]),'non-remembered login uses a session cookie');
+
+    const remembered=await device.call('/api/login','POST',{email:'owner@example.com',password,remember:true});
+    assert.equal(remembered.status,200);
+    const rememberedCookies=remembered.headers.getSetCookie();
+    assert.equal(rememberedCookies.length,1);
+    assert.ok(rememberedCookies[0].includes('Max-Age=2592000') && rememberedCookies[0].includes('HttpOnly') && rememberedCookies[0].includes('SameSite=Strict'));
+    const readSession = () => {
+      const out=spawnSync(php,['-r',"session_save_path(getenv('ROOM_TEST_SESSIONS')); session_id(getenv('ROOM_TEST_SESSION_ID')); session_start(); echo json_encode($_SESSION);"],{env:{...process.env,ROOM_TEST_SESSIONS:path.join(data,'sessions'),ROOM_TEST_SESSION_ID:device.cookie.split('=')[1]}});
+      assert.equal(out.status,0); return JSON.parse(out.stdout);
+    };
+    const initialSession=readSession();
+    assert.equal(initialSession.remember,true);
+    assert.ok(initialSession.expires - Math.floor(Date.now()/1000) > 29*86400);
+
+    // Simulate a visit 10 days later: remembered session slides forward to 30 days again.
+    const aged=Math.floor(Date.now()/1000) + 20*86400;
+    const ageResult=spawnSync(php,['-r',"session_save_path(getenv('ROOM_TEST_SESSIONS')); session_id(getenv('ROOM_TEST_SESSION_ID')); session_start(); $_SESSION['expires']=(int)getenv('ROOM_TEST_AGED'); session_write_close();"],{env:{...process.env,ROOM_TEST_SESSIONS:path.join(data,'sessions'),ROOM_TEST_SESSION_ID:device.cookie.split('=')[1],ROOM_TEST_AGED:String(aged)}});
+    assert.equal(ageResult.status,0);
+    const refreshed=await device.call('/api/session');
+    assert.equal(refreshed.body.authenticated,true);
+    assert.equal(refreshed.headers.getSetCookie().length,1);
+    assert.ok(refreshed.headers.getSetCookie()[0].includes('Max-Age=2592000'));
+    assert.ok(readSession().expires > aged + 8*86400);
+
+    // Even if eligible for sliding renewal, logout emits only a cookie-clearing header and revokes access.
+    assert.equal(spawnSync(php,['-r',"session_save_path(getenv('ROOM_TEST_SESSIONS')); session_id(getenv('ROOM_TEST_SESSION_ID')); session_start(); $_SESSION['expires']=(int)getenv('ROOM_TEST_AGED'); session_write_close();"],{env:{...process.env,ROOM_TEST_SESSIONS:path.join(data,'sessions'),ROOM_TEST_SESSION_ID:device.cookie.split('=')[1],ROOM_TEST_AGED:String(aged)}}).status,0);
+    const loggedOut=await device.call('/api/logout','POST',{action:'logout'});
+    assert.equal(loggedOut.status,200);
+    const logoutCookies=loggedOut.headers.getSetCookie();
+    assert.equal(logoutCookies.length,1);
+    assert.ok(/Max-Age=0/i.test(logoutCookies[0]));
+    assert.equal((await device.call('/api/session')).body.authenticated,false);
+
+    // Login form markup exposes standard password-manager and remember-me fields.
+    const adminHtml=await readFile(path.join(root,'admin/index.html'),'utf8');
+    assert.match(adminHtml,/<form id="login-form" method="post" action="\/admin\/">/);
+    assert.match(adminHtml,/id="login-email"[^>]*name="email"[^>]*autocomplete="username"/);
+    assert.match(adminHtml,/id="login-password"[^>]*name="password"[^>]*autocomplete="current-password"/);
+    assert.match(adminHtml,/id="login-remember"[^>]*type="checkbox"[^>]*checked/);
+    runSQL("DELETE FROM attempts WHERE bucket LIKE 'login:%'");
+  });
   await t.test('repeated login attempts are rate-limited',async()=>{
     let result;
     for(let i=0;i<9;i++) result=await call('/api/login','POST',{email:'owner@example.com',password:'wrong'});

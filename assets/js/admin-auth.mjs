@@ -1,6 +1,22 @@
 const $ = selector => document.querySelector(selector);
+const REMEMBERED_EMAIL_KEY = 'room-admin-email';
 let resetToken = '', recoveryBusy = false;
 let csrf = '', onLogin = () => {}, setupToken = '', loginBusy = false;
+function loadSavedEmail() {
+  try { return localStorage.getItem(REMEMBERED_EMAIL_KEY) || ''; } catch { return ''; }
+}
+function saveEmail(email, remember) {
+  try {
+    const normalized = String(email || '').trim().toLowerCase();
+    if (remember && normalized) localStorage.setItem(REMEMBERED_EMAIL_KEY, normalized);
+    else localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+  } catch { /* Private browsing can disable browser storage. */ }
+}
+function applySavedEmail() {
+  if (setupToken) return;
+  const saved = loadSavedEmail();
+  if (saved && !$('#login-email').value) $('#login-email').value = saved;
+}
 function showLogin() {
   $('#recovery-panel').hidden = true; $('#forgot-password').hidden = false;
   $('#main').hidden = true; $('#login-panel').hidden = false; $('#logout').hidden = true;
@@ -10,6 +26,8 @@ function showLogin() {
   $('#login-submit').textContent = 'Ielogoties';
   $('#login-password').autocomplete = 'current-password';
   $('#login-password').removeAttribute('minlength'); $('#password-help').hidden = true;
+  $('#login-password').value = '';
+  applySavedEmail();
 }
 export async function request(url, options = {}) {
   const response = await fetch(url, {...options, cache:'no-store', credentials:'same-origin',
@@ -35,8 +53,9 @@ async function signedIn(local = false) {
   $('#logout').hidden = local; $('#local-notice').hidden = !local;
   $('#account-email').hidden = local || !$('#account-email').textContent;
   $('#login-submit').disabled = false;
-  $('#login-form').reset();
   await onLogin();
+  $('#login-password').value = '';
+  $('#login-email').value = loadSavedEmail();
 }
 export async function initializeAuth(callback) {
   onLogin = callback;
@@ -44,6 +63,7 @@ export async function initializeAuth(callback) {
   resetToken = fragment.get('reset') || resetToken;
   setupToken = fragment.get('activate') || setupToken;
   if (setupToken || resetToken) history.replaceState(null, '', location.pathname);
+  if (!setupToken && !resetToken) applySavedEmail();
   try {
     $('#login-retry').hidden = true; $('#login-error').hidden = true;
     $('#login-submit').disabled = true;
@@ -91,8 +111,16 @@ export async function initializeAuth(callback) {
 $('#login-form').addEventListener('submit', async event => {
   event.preventDefault(); if (loginBusy || !$('#login-form').reportValidity()) return;
   loginBusy = true; $('#login-submit').disabled = true; $('#login-error').hidden = true;
+  const email = $('#login-email').value.trim();
+  const password = $('#login-password').value;
+  const remember = $('#login-remember').checked;
   try {
-    await request(setupToken ? '/api/setup' : '/api/login', {method:'POST', body:JSON.stringify({email:$('#login-email').value,password:$('#login-password').value,...(setupToken ? {token:setupToken} : {})})});
+    const result = await request(setupToken ? '/api/setup' : '/api/login', {method:'POST', body:JSON.stringify({email,password,remember,...(setupToken ? {token:setupToken} : {})})});
+    const canonicalEmail = result.user?.email || email;
+    saveEmail(canonicalEmail, remember);
+    if (remember && window.PasswordCredential && navigator.credentials?.store) {
+      try { await navigator.credentials.store(new PasswordCredential({id:canonicalEmail,password})); } catch { /* Browser declined credential storage. */ }
+    }
     await signedIn();
   } catch (error) { $('#login-error').textContent = error.message; $('#login-error').hidden = false; }
   finally { loginBusy = false; $('#login-submit').disabled = false; }
@@ -129,7 +157,8 @@ $('#request-new-reset').addEventListener('click', () => { resetToken = ''; showR
 $('#back-to-login').addEventListener('click', () => {
   if (recoveryBusy) return;
   resetToken = ''; setupToken = ''; $('#reset-form').reset();
-  showLogin(); $('#login-submit').disabled = false; $('#login-error').hidden = true; $('#login-email').focus();
+  showLogin(); $('#login-submit').disabled = false; $('#login-error').hidden = true;
+  ($('#login-email').value ? $('#login-password') : $('#login-email')).focus();
 });
 function recoveryPending(value) {
   recoveryBusy = value;
